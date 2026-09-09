@@ -30,6 +30,7 @@ public class EggManager {
     private final NamespacedKey keyMaxUses;
     private final NamespacedKey keyOriginalName;
     private final NamespacedKey keyProjectileUses;
+    private final NamespacedKey keyPassengerCount;
 
     public EggManager(Eggs plugin) {
         this.plugin = plugin;
@@ -38,6 +39,7 @@ public class EggManager {
         this.keyMaxUses = new NamespacedKey(plugin, "max_uses");
         this.keyOriginalName = new NamespacedKey(plugin, "original_name");
         this.keyProjectileUses = new NamespacedKey(plugin, "projectile_uses");
+        this.keyPassengerCount = new NamespacedKey(plugin, "passenger_count");
     }
 
     public NamespacedKey getKeyUses() { return keyUses; }
@@ -278,7 +280,11 @@ public class EggManager {
             if (cat.isTamed()) addStat(stats, "Collar", formatKey(cat.getCollarColor().name()), true);
         }
 
-        if (entity instanceof Sheep sheep) addStat(stats, "Color", formatKey(sheep.getColor().name()), true);
+        if (entity instanceof Sheep sheep) {
+            addStat(stats, "Color", formatKey(sheep.getColor().name()), true);
+            addStat(stats, "Sheared", (sheep.isSheared() ? "Yes" : "No"), false);
+        }
+
         if (entity instanceof Parrot parrot) addStat(stats, "Variant", formatKey(parrot.getVariant().name()), true);
         if (entity instanceof Axolotl axolotl) addStat(stats, "Variant", formatKey(axolotl.getVariant().name()), true);
         if (entity instanceof MushroomCow mooshroom) addStat(stats, "Variant", formatKey(mooshroom.getVariant().name()), true);
@@ -315,6 +321,25 @@ public class EggManager {
         }
 
         if (entity instanceof Goat goat && goat.isScreaming()) addStat(stats, "Type", "Screaming", false);
+
+        int passengerCount = 0;
+        for (Entity p : entity.getPassengers()) {
+            if (p instanceof LivingEntity livingPassenger) {
+                ItemStack passengerEgg = createFilledSpawnEgg(livingPassenger);
+                if (passengerEgg != null) {
+                    NamespacedKey pKey = new NamespacedKey(plugin, "passenger_egg_" + passengerCount);
+                    meta.getPersistentDataContainer().set(pKey, PersistentDataType.BYTE_ARRAY, passengerEgg.serializeAsBytes());
+
+                    String passLabel = passengerCount == 0 ? "Passenger" : "Passenger " + (passengerCount + 1);
+                    addStat(stats, passLabel, formatKey(livingPassenger.getType().name()), true);
+                    passengerCount++;
+                }
+            }
+        }
+
+        if (passengerCount > 0) {
+            meta.getPersistentDataContainer().set(keyPassengerCount, PersistentDataType.INTEGER, passengerCount);
+        }
 
         stats.sort((entry1, entry2) -> {
             String text1 = PlainTextComponentSerializer.plainText().serialize(entry1.component());
@@ -362,17 +387,17 @@ public class EggManager {
     private String guessColor(String text) {
         String upper = text.toUpperCase();
 
-        if (upper.contains("TEMPERATE")) return "<#DA8648>"; // Orange-ish
-        if (upper.contains("WARM")) return "<#EFEFEF>";     // White/Gray
-        if (upper.contains("COLD")) return "<#4D7A47>";     // Green
+        if (upper.contains("TEMPERATE")) return "<#DA8648>";
+        if (upper.contains("WARM")) return "<#EFEFEF>";
+        if (upper.contains("COLD")) return "<#4D7A47>";
 
-        if (upper.contains("DESERT")) return "<#E3BC7A>";   // Sand
-        if (upper.contains("SAVANNA")) return "<#E36E34>";  // Acacia Orange
-        if (upper.contains("SNOW")) return "<#F0F8FF>";     // Snow White
-        if (upper.contains("TAIGA")) return "<#587056>";    // Spruce Green
-        if (upper.contains("JUNGLE")) return "<#466D38>";   // Jungle Green
-        if (upper.contains("SWAMP")) return "<#5D4939>";    // Muddy Brown
-        if (upper.contains("PLAINS")) return "<#91BD59>";   // Grass Green
+        if (upper.contains("DESERT")) return "<#E3BC7A>";
+        if (upper.contains("SAVANNA")) return "<#E36E34>";
+        if (upper.contains("SNOW")) return "<#F0F8FF>";
+        if (upper.contains("TAIGA")) return "<#587056>";
+        if (upper.contains("JUNGLE")) return "<#466D38>";
+        if (upper.contains("SWAMP")) return "<#5D4939>";
+        if (upper.contains("PLAINS")) return "<#91BD59>";
 
         if (upper.contains("SNOW")) return "<white>";
 
