@@ -9,7 +9,6 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
@@ -329,44 +328,6 @@ public class EggListener implements Listener {
                 spawned.setCustomNameVisible(true);
             }
 
-            NamespacedKey countKey = new NamespacedKey(plugin, "passenger_count");
-            if (meta.getPersistentDataContainer().has(countKey, PersistentDataType.INTEGER)) {
-                int count = meta.getPersistentDataContainer().get(countKey, PersistentDataType.INTEGER);
-
-                for (int i = 0; i < count; i++) {
-                    NamespacedKey pKey = new NamespacedKey(plugin, "passenger_egg_" + i);
-                    if (meta.getPersistentDataContainer().has(pKey, PersistentDataType.BYTE_ARRAY)) {
-                        try {
-                            byte[] pBytes = meta.getPersistentDataContainer().get(pKey, PersistentDataType.BYTE_ARRAY);
-                            ItemStack pItem = ItemStack.deserializeBytes(pBytes);
-
-                            if (pItem.getItemMeta() instanceof SpawnEggMeta pMeta) {
-                                EntitySnapshot pSnapshot = pMeta.getSpawnedEntity();
-                                if (pSnapshot != null) {
-                                    spawningCustomEgg = true;
-                                    Entity pEntity = pSnapshot.createEntity(spawnLoc);
-                                    spawningCustomEgg = false;
-
-                                    if (pEntity != null) {
-                                        String pOriginal = pMeta.getPersistentDataContainer().get(em.getKeyOriginalName(), PersistentDataType.STRING);
-                                        String pCurrent = pMeta.displayName() != null ? MiniMessage.miniMessage().serialize(pMeta.displayName()) : "";
-
-                                        if (pOriginal != null && !pCurrent.equals(pOriginal)) {
-                                            pEntity.customName(pMeta.displayName());
-                                            pEntity.setCustomNameVisible(true);
-                                        }
-
-                                        spawned.addPassenger(pEntity);
-                                    }
-                                }
-                            }
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-                    }
-                }
-            }
-
             if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) {
                 item.setAmount(item.getAmount() - 1);
             }
@@ -420,15 +381,6 @@ public class EggListener implements Listener {
         livingTarget.setInvulnerable(true);
         livingTarget.setFireTicks(0);
         if (livingTarget instanceof Mob mob) mob.setTarget(null);
-
-        for (Entity p : livingTarget.getPassengers()) {
-            entitiesBeingCaught.add(p.getUniqueId());
-            if (p instanceof LivingEntity lp) {
-                lp.setInvulnerable(true);
-                lp.setFireTicks(0);
-                if (lp instanceof Mob pMob) pMob.setTarget(null);
-            }
-        }
 
         if (livingTarget instanceof Creeper creeper) {
             creeper.setIgnited(false);
@@ -489,13 +441,6 @@ public class EggListener implements Listener {
                 if (livingTarget.isValid()) {
                     livingTarget.setInvulnerable(false);
                 }
-
-                for (Entity p : livingTarget.getPassengers()) {
-                    entitiesBeingCaught.remove(p.getUniqueId());
-                    if (p.isValid() && p instanceof LivingEntity lp) {
-                        lp.setInvulnerable(false);
-                    }
-                }
             }
         }.runTaskTimer(plugin, 0L, 1L);
 
@@ -504,11 +449,6 @@ public class EggListener implements Listener {
 
     private void completeCatch(Player player, LivingEntity livingTarget, EggManager em, ConfigManager cm, ItemStack spawnEgg, int originalUses, boolean wasHandInteraction) {
         Location catchLocation = livingTarget.getLocation().add(0, 0.5, 0);
-
-        for (Entity p : livingTarget.getPassengers()) {
-            p.remove();
-        }
-
         livingTarget.remove();
 
         catchLocation.getWorld().spawnParticle(Particle.CLOUD, catchLocation, 10, 0.3, 0.3, 0.3, 0.1);
@@ -587,6 +527,6 @@ public class EggListener implements Listener {
             player.getInventory().addItem(item);
         } else {
             player.getWorld().dropItem(player.getLocation(), item);
+            }
         }
     }
-}
