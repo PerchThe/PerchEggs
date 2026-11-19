@@ -16,13 +16,14 @@ import org.bukkit.entity.*;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.MerchantRecipe;
 import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SpawnEggMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.util.io.BukkitObjectInputStream;
 import org.bukkit.util.io.BukkitObjectOutputStream;
-import org.bukkit.inventory.MerchantRecipe;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
@@ -237,10 +238,10 @@ public class EggManager {
 
         String hpString;
         if (maxHealth > 20) {
-            hpString = (int)currentHealth + "/" + (int)maxHealth;
+            hpString = (int) currentHealth + "/" + (int) maxHealth;
         } else {
             String hearts = getHearts(currentHealth, maxHealth);
-            hpString = hearts + " <gray>(" + (int)currentHealth + "/" + (int)maxHealth + ")";
+            hpString = hearts + " <gray>(" + (int) currentHealth + "/" + (int) maxHealth + ")";
         }
         addStat(stats, "Health", hpString, false);
 
@@ -397,11 +398,9 @@ public class EggManager {
         for (StatEntry entry : stats) finalLore.add(entry.component());
 
         if (entity instanceof Villager villager) {
-
             List<MerchantRecipe> recipes = villager.getRecipes();
 
             if (recipes != null && !recipes.isEmpty()) {
-
                 finalLore.add(
                         plugin.getConfigManager()
                                 .parse("<white>Trades:")
@@ -411,11 +410,9 @@ public class EggManager {
                 int shownTrades = 0;
 
                 for (MerchantRecipe recipe : recipes) {
-
                     if (shownTrades >= 20) break;
 
                     ItemStack result = recipe.getResult();
-
                     if (result == null || result.getType() == Material.AIR) continue;
 
                     String tradeName;
@@ -433,9 +430,7 @@ public class EggManager {
                         );
 
                         tradeName = enchantName + " " + toRoman(level);
-
                     } else {
-
                         tradeName = formatKey(result.getType().name());
 
                         if (result.getAmount() > 1) {
@@ -461,6 +456,7 @@ public class EggManager {
                 }
             }
         }
+
         meta.lore(finalLore);
         stack.setItemMeta(meta);
         return stack;
@@ -479,8 +475,8 @@ public class EggManager {
 
     private String getHearts(double current, double max) {
         StringBuilder hearts = new StringBuilder("<red>");
-        int displayMax = (int)Math.ceil(max / 2.0);
-        int currentHearts = (int)Math.ceil(current / 2.0);
+        int displayMax = (int) Math.ceil(max / 2.0);
+        int currentHearts = (int) Math.ceil(current / 2.0);
 
         if (currentHearts > displayMax) currentHearts = displayMax;
 

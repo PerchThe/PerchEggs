@@ -9,6 +9,7 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.Tag;
@@ -25,10 +26,10 @@ import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityTargetEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerEggThrowEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -48,6 +49,7 @@ import java.util.UUID;
 public class EggListener implements Listener {
 
     private final Eggs plugin;
+    private final NamespacedKey keyProjectileCaptureStack;
     private final Set<UUID> caughtPlayers = new HashSet<>();
     private final Set<UUID> entitiesBeingCaught = new HashSet<>();
     private final Set<UUID> processedEggs = new HashSet<>();
@@ -56,6 +58,7 @@ public class EggListener implements Listener {
 
     public EggListener(Eggs plugin) {
         this.plugin = plugin;
+        this.keyProjectileCaptureStack = new NamespacedKey(plugin, "projectile_capture_stack");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -156,8 +159,15 @@ public class EggListener implements Listener {
             uses = item.getItemMeta().getPersistentDataContainer().get(em.getKeyUses(), PersistentDataType.INTEGER);
         }
 
+        boolean captureStack = !player.isSneaking();
+
         org.bukkit.entity.Egg eggEntity = player.launchProjectile(org.bukkit.entity.Egg.class);
         eggEntity.getPersistentDataContainer().set(em.getKeyProjectileUses(), PersistentDataType.INTEGER, uses);
+        eggEntity.getPersistentDataContainer().set(
+                keyProjectileCaptureStack,
+                PersistentDataType.BYTE,
+                (byte) (captureStack ? 1 : 0)
+        );
 
         player.playSound(player.getLocation(), Sound.ENTITY_EGG_THROW, 0.5f, 1.2f);
 
@@ -179,12 +189,18 @@ public class EggListener implements Listener {
         }.runTaskLater(plugin, 100L);
 
         int uses = egg.getPersistentDataContainer().get(em.getKeyProjectileUses(), PersistentDataType.INTEGER);
+        boolean captureStack = true;
+        Byte stackFlag = egg.getPersistentDataContainer().get(keyProjectileCaptureStack, PersistentDataType.BYTE);
+        if (stackFlag != null) {
+            captureStack = stackFlag == 1;
+        }
+
         Player shooter = (egg.getShooter() instanceof Player) ? (Player) egg.getShooter() : null;
 
         boolean catchStarted = false;
 
         if (!event.isCancelled() && event.getHitEntity() instanceof LivingEntity target && !(target instanceof Player) && shooter != null) {
-            catchStarted = attemptCatchSequence(shooter, target, uses, null, em, plugin.getConfigManager(), true);
+            catchStarted = attemptCatchSequence(shooter, target, uses, null, em, plugin.getConfigManager(), captureStack);
         }
 
         if (catchStarted) {
@@ -361,7 +377,6 @@ public class EggListener implements Listener {
             } else {
                 playSpawnAnimation(spawnLoc, null);
             }
-
         }
     }
 
@@ -424,11 +439,6 @@ public class EggListener implements Listener {
 
             livingTarget.addPassenger(passengerToCatch);
         } else {
-            if (!captureStack) {
-                livingTarget.eject();
-                livingTarget.leaveVehicle();
-            }
-
             potentialEgg = em.createFilledSpawnEgg(livingTarget);
         }
 
@@ -451,6 +461,7 @@ public class EggListener implements Listener {
 
         final LivingEntity finalLivingTarget = livingTarget;
         final LivingEntity finalPassengerToCatch = passengerToCatch;
+        final boolean finalCaptureStack = captureStack;
 
         new BukkitRunnable() {
             int ticks = 0;
@@ -475,7 +486,7 @@ public class EggListener implements Listener {
                 double distSq = mobLoc.distanceSquared(playerLoc);
 
                 if (distSq < 0.65 || ticks >= maxTicks) {
-                    completeCatch(player, finalLivingTarget, finalPassengerToCatch, em, potentialEgg, uses, handItem != null);
+                    completeCatch(player, finalLivingTarget, finalPassengerToCatch, finalCaptureStack, em, potentialEgg, uses, handItem != null);
                     cleanup();
                     this.cancel();
                     return;
@@ -533,15 +544,18 @@ public class EggListener implements Listener {
         }
     }
 
-    private void completeCatch(Player player, LivingEntity livingTarget, LivingEntity passengerToCatch, EggManager em, ItemStack spawnEgg, int originalUses, boolean wasHandInteraction) {
+    private void completeCatch(Player player, LivingEntity livingTarget, LivingEntity passengerToCatch, boolean captureStack, EggManager em, ItemStack spawnEgg, int originalUses, boolean wasHandInteraction) {
         Location catchLocation = livingTarget.getLocation().add(0, 0.5, 0);
 
-        if (passengerToCatch != null && passengerToCatch.isValid()) {
+        if (captureStack && passengerToCatch != null && passengerToCatch.isValid()) {
             passengerToCatch.remove();
-        } else if (!livingTarget.getPassengers().isEmpty()) {
-            // Shift-clicking the base entity should catch only the clicked/base mob.
-            // Eject passengers first so they remain in the world instead of being removed with the vehicle.
-            livingTarget.eject();
+        } else {
+            if (!livingTarget.getPassengers().isEmpty()) {
+                livingTarget.eject();
+            }
+            if (livingTarget.getVehicle() != null) {
+                livingTarget.leaveVehicle();
+            }
         }
 
         livingTarget.remove();
@@ -622,6 +636,6 @@ public class EggListener implements Listener {
             player.getInventory().addItem(item);
         } else {
             player.getWorld().dropItem(player.getLocation(), item);
-            }
         }
     }
+}
