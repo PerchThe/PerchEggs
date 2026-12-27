@@ -1,6 +1,7 @@
 package me.perch;
 
 import me.perch.listeners.EggListener;
+import me.perch.listeners.SafariNetConverter;
 import me.perch.manager.ConfigManager;
 import me.perch.manager.EggManager;
 import me.perch.util.EggCommand;
@@ -19,6 +20,7 @@ public class Eggs extends JavaPlugin {
         this.eggManager = new EggManager(this);
 
         getServer().getPluginManager().registerEvents(new EggListener(this), this);
+        getServer().getPluginManager().registerEvents(new SafariNetConverter(this), this);
         getCommand("percheggs").setExecutor(new EggCommand(this));
     }
 

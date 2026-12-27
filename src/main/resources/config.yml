@@ -45,3 +45,7 @@ blacklist:
   - WITHER
   - PLAYER
   - WARDEN
+
+safarinet-conversion:
+  single-use-uses: 1
+  reusable-uses: 20

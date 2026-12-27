@@ -21,6 +21,8 @@ public class ConfigManager {
     private String filledEggHeaderFormat;
     private String filledEggStatFormat;
     private String filledEggDefaultColor;
+    private int safariNetSingleUseUses;
+    private int safariNetReusableUses;
 
     public ConfigManager(Eggs plugin) {
         this.plugin = plugin;
@@ -37,7 +39,12 @@ public class ConfigManager {
         this.filledEggHeaderFormat = plugin.getConfig().getString("items.filled-egg.header-format", "<gray>Contains: <name>");
         this.filledEggStatFormat = plugin.getConfig().getString("items.filled-egg.stat-format", "<white>%label%: %value%");
         this.filledEggDefaultColor = plugin.getConfig().getString("items.filled-egg.default-stat-color", "<#FFFF3A>");
+        this.safariNetSingleUseUses = Math.max(1, plugin.getConfig().getInt("safarinet-conversion.single-use-uses", 1));
+        this.safariNetReusableUses = Math.max(1, plugin.getConfig().getInt("safarinet-conversion.reusable-uses", 20));
     }
+
+    public int getSafariNetSingleUseUses() { return safariNetSingleUseUses; }
+    public int getSafariNetReusableUses() { return safariNetReusableUses; }
 
     public String getEggNameRaw() { return eggNameRaw; }
     public Component getEggName() { return parse(eggNameRaw); }
