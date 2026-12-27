@@ -293,25 +293,40 @@ public class EggListener implements Listener {
         boolean success = attemptCatchSequence(player, livingTarget, uses, handItem, em, cm, captureStack);
 
         if (success) {
-            if (uses <= 1) {
-                if (handItem.getAmount() > 1) handItem.setAmount(handItem.getAmount() - 1);
-                else player.getInventory().setItemInMainHand(null);
-            } else {
-                int newUses = uses - 1;
-                boolean splitStack = handItem.getAmount() > 1;
-                ItemStack usedEgg = splitStack ? handItem.clone() : handItem;
-
-                if (splitStack) {
-                    usedEgg.setAmount(1);
-                    handItem.setAmount(handItem.getAmount() - 1);
+            LivingEntity resolvedTarget = livingTarget;
+            boolean hasNonSteedPassenger = false;
+            if (captureStack) {
+                if (livingTarget.getVehicle() instanceof LivingEntity vehicle && !(vehicle instanceof Player)) {
+                    resolvedTarget = vehicle;
+                    hasNonSteedPassenger = !isFreeCaptureSteed(livingTarget);
+                } else if (!livingTarget.getPassengers().isEmpty()
+                        && livingTarget.getPassengers().get(0) instanceof LivingEntity p
+                        && !(p instanceof Player)) {
+                    hasNonSteedPassenger = !isFreeCaptureSteed(p);
                 }
+            }
+            boolean freeCapture = isFreeCaptureSteed(resolvedTarget) && !hasNonSteedPassenger;
+            if (!freeCapture) {
+                if (uses <= 1) {
+                    if (handItem.getAmount() > 1) handItem.setAmount(handItem.getAmount() - 1);
+                    else player.getInventory().setItemInMainHand(null);
+                } else {
+                    int newUses = uses - 1;
+                    boolean splitStack = handItem.getAmount() > 1;
+                    ItemStack usedEgg = splitStack ? handItem.clone() : handItem;
 
-                ItemMeta meta = usedEgg.getItemMeta();
-                meta.getPersistentDataContainer().set(em.getKeyUses(), PersistentDataType.INTEGER, newUses);
-                em.updateEggVisuals(meta, newUses);
-                usedEgg.setItemMeta(meta);
+                    if (splitStack) {
+                        usedEgg.setAmount(1);
+                        handItem.setAmount(handItem.getAmount() - 1);
+                    }
 
-                if (splitStack) giveOrDrop(player, usedEgg);
+                    ItemMeta meta = usedEgg.getItemMeta();
+                    meta.getPersistentDataContainer().set(em.getKeyUses(), PersistentDataType.INTEGER, newUses);
+                    em.updateEggVisuals(meta, newUses);
+                    usedEgg.setItemMeta(meta);
+
+                    if (splitStack) giveOrDrop(player, usedEgg);
+                }
             }
         }
     }
@@ -552,6 +567,15 @@ public class EggListener implements Listener {
         }
     }
 
+    private boolean isFreeCaptureSteed(LivingEntity entity) {
+        if (entity == null) return false;
+        if (entity instanceof AbstractHorse || entity instanceof Strider || entity instanceof AbstractNautilus) {
+            return true;
+        }
+        String name = entity.getType().name();
+        return name.equals("HAPPY_GHAST") || name.contains("HORSE") || name.contains("CAMEL") || name.contains("NAUTILUS");
+    }
+
     private void completeCatch(Player player, LivingEntity livingTarget, LivingEntity passengerToCatch, boolean captureStack, EggManager em, ItemStack spawnEgg, int originalUses, boolean wasHandInteraction) {
         Location catchLocation = livingTarget.getLocation().add(0, 0.5, 0);
 
@@ -573,9 +597,17 @@ public class EggListener implements Listener {
 
         giveOrDrop(player, spawnEgg);
 
-        if (!wasHandInteraction && originalUses > 1) {
-            ItemStack returnedEmpty = em.createPerchEgg(originalUses - 1);
-            giveOrDrop(player, returnedEmpty);
+        boolean freeCapture = isFreeCaptureSteed(livingTarget)
+                && (passengerToCatch == null || !captureStack || isFreeCaptureSteed(passengerToCatch));
+
+        if (!wasHandInteraction) {
+            if (freeCapture) {
+                ItemStack returnedEmpty = em.createPerchEgg(originalUses);
+                giveOrDrop(player, returnedEmpty);
+            } else if (originalUses > 1) {
+                ItemStack returnedEmpty = em.createPerchEgg(originalUses - 1);
+                giveOrDrop(player, returnedEmpty);
+            }
         }
     }
 
