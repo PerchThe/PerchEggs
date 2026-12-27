@@ -59,7 +59,7 @@ public class EggListener implements Listener {
 
     public EggListener(Eggs plugin) {
         this.plugin = plugin;
-        this.keyProjectileCaptureStack = new NamespacedKey(plugin, "projectile_capture_stack");
+        this.keyProjectileCaptureStack = new NamespacedKey("percheggs", "projectile_capture_stack");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)

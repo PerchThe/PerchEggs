@@ -1,16 +1,27 @@
-name: PerchEggs
+name: EvergreenEggs
 version: 1.0.0
 main: me.perch.Eggs
 api-version: 1.21
 authors: [KayaLambrex, Dypel]
 permissions:
   percheggs.use:
-    description: Allows using the Perch Eggs
+    description: Allows using Evergreen Mob Eggs
     default: true
+  evergreeneggs.use:
+    description: Allows using Evergreen Mob Eggs
+    default: false
+    children:
+      percheggs.use: true
   percheggs.admin:
-    description: Allows giving Perch Eggs
+    description: Allows giving Evergreen Mob Eggs
     default: op
+  evergreeneggs.admin:
+    description: Allows giving Evergreen Mob Eggs
+    default: op
+    children:
+      percheggs.admin: true
 commands:
   percheggs:
-    description: Main command for PerchEggs
+    description: Main command for EvergreenEggs
+    aliases: [evergreeneggs]
     usage: /percheggs give <singleuse|multipleuse> [amount]

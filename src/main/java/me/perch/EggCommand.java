@@ -28,7 +28,7 @@ public class EggCommand implements TabExecutor {
         ConfigManager cm = plugin.getConfigManager();
         EggManager em = plugin.getEggManager();
 
-        if (!sender.hasPermission("percheggs.admin")) {
+        if (!sender.hasPermission("percheggs.admin") && !sender.hasPermission("evergreeneggs.admin")) {
             sender.sendMessage(cm.getMessage("messages.no-permission"));
             return true;
         }

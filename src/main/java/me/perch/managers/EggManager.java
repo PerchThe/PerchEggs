@@ -41,12 +41,13 @@ public class EggManager {
 
     public EggManager(Eggs plugin) {
         this.plugin = plugin;
-        this.keyIsPerchEgg = new NamespacedKey(plugin, "is_perch_egg");
-        this.keyUses = new NamespacedKey(plugin, "uses");
-        this.keyMaxUses = new NamespacedKey(plugin, "max_uses");
-        this.keyOriginalName = new NamespacedKey(plugin, "original_name");
-        this.keyProjectileUses = new NamespacedKey(plugin, "projectile_uses");
-        this.keyPassengerEgg = new NamespacedKey(plugin, "passenger_egg");
+        // Keep exact legacy namespace ("percheggs") so all existing mob eggs and filled spawn eggs keep working 1:1
+        this.keyIsPerchEgg = new NamespacedKey("percheggs", "is_perch_egg");
+        this.keyUses = new NamespacedKey("percheggs", "uses");
+        this.keyMaxUses = new NamespacedKey("percheggs", "max_uses");
+        this.keyOriginalName = new NamespacedKey("percheggs", "original_name");
+        this.keyProjectileUses = new NamespacedKey("percheggs", "projectile_uses");
+        this.keyPassengerEgg = new NamespacedKey("percheggs", "passenger_egg");
     }
 
     public NamespacedKey getKeyUses() { return keyUses; }
