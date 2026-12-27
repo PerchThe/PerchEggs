@@ -53,6 +53,7 @@ public class EggListener implements Listener {
     private final Set<UUID> caughtPlayers = new HashSet<>();
     private final Set<UUID> entitiesBeingCaught = new HashSet<>();
     private final Set<UUID> processedEggs = new HashSet<>();
+    private final Set<UUID> recentItemFrameClick = new HashSet<>();
 
     private boolean spawningCustomEgg = false;
 
@@ -118,6 +119,7 @@ public class EggListener implements Listener {
         if (event.getHand() != EquipmentSlot.HAND) return;
 
         Player player = event.getPlayer();
+        if (recentItemFrameClick.contains(player.getUniqueId())) return;
         if (caughtPlayers.contains(player.getUniqueId())) {
             event.setCancelled(true);
             return;
@@ -254,6 +256,12 @@ public class EggListener implements Listener {
 
         Player player = event.getPlayer();
         Entity target = event.getRightClicked();
+
+        if (target instanceof ItemFrame) {
+            recentItemFrameClick.add(player.getUniqueId());
+            Bukkit.getScheduler().runTaskLater(plugin, () -> recentItemFrameClick.remove(player.getUniqueId()), 2L);
+            return;
+        }
 
         if (caughtPlayers.contains(player.getUniqueId()) || entitiesBeingCaught.contains(target.getUniqueId())) {
             event.setCancelled(true);
