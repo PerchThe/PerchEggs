@@ -794,11 +794,12 @@ public class EggListener implements Listener {
                     Object mobSpawningFlag = flagsClass.getField("MOB_SPAWNING").get(null);
 
                     Object stateFlagArrayClass = Array.newInstance(stateFlagClass, 1);
+                    Method testBuild = query.getClass().getMethod("testBuild", weLocClass, regionAssociableClass, stateFlagArrayClass.getClass());
                     Method testState = query.getClass().getMethod("testState", weLocClass, regionAssociableClass, stateFlagArrayClass.getClass());
 
                     Object interactArr = Array.newInstance(stateFlagClass, 1);
                     Array.set(interactArr, 0, interactFlag);
-                    if (!Boolean.TRUE.equals(testState.invoke(query, weLoc, localPlayer, interactArr))) {
+                    if (!Boolean.TRUE.equals(testBuild.invoke(query, weLoc, localPlayer, interactArr))) {
                         return true;
                     }
 
