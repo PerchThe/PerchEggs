@@ -13,6 +13,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.Tag;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.*;
@@ -21,12 +22,12 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockDispenseEvent;
-import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerEggThrowEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -42,7 +43,11 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
+import java.lang.reflect.Array;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -55,16 +60,17 @@ public class EggListener implements Listener {
     private final Set<UUID> processedEggs = new HashSet<>();
     private final Set<UUID> recentItemFrameClick = new HashSet<>();
 
-    private boolean spawningCustomEgg = false;
-
     public EggListener(Eggs plugin) {
         this.plugin = plugin;
         this.keyProjectileCaptureStack = new NamespacedKey("percheggs", "projectile_capture_stack");
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST)
-    public void onMobSpawn(CreatureSpawnEvent event) {
-        if (spawningCustomEgg) event.setCancelled(false);
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onInventoryOpen(InventoryOpenEvent event) {
+        if (event.getInventory().getHolder() instanceof Entity holder
+                && entitiesBeingCaught.contains(holder.getUniqueId())) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler
@@ -114,9 +120,24 @@ public class EggListener implements Listener {
         if (entitiesBeingCaught.contains(event.getDamager().getUniqueId())) event.setCancelled(true);
     }
 
+    private ItemStack getHandItem(Player player, EquipmentSlot hand) {
+        return (hand == EquipmentSlot.OFF_HAND)
+                ? player.getInventory().getItemInOffHand()
+                : player.getInventory().getItemInMainHand();
+    }
+
+    private void setHandItem(Player player, EquipmentSlot hand, ItemStack item) {
+        if (hand == EquipmentSlot.OFF_HAND) {
+            player.getInventory().setItemInOffHand(item);
+        } else {
+            player.getInventory().setItemInMainHand(item);
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onInteract(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) return;
+        EquipmentSlot hand = event.getHand();
+        if (hand != EquipmentSlot.HAND && hand != EquipmentSlot.OFF_HAND) return;
 
         Player player = event.getPlayer();
         if (recentItemFrameClick.contains(player.getUniqueId())) return;
@@ -139,13 +160,16 @@ public class EggListener implements Listener {
                         && !Tag.FENCES.isTagged(clickedType)
                         && clickedType != Material.SWEET_BERRY_BUSH;
                 if (!player.isSneaking() && shouldUseBlock) return;
-                handleFilledEggPlacement(event, player, item, em);
+                handleFilledEggPlacement(event, player, item, hand, em);
+            } else {
+                event.setCancelled(true);
+                event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
             }
             return;
         }
 
         if (event.getAction() == Action.RIGHT_CLICK_BLOCK && !player.isSneaking()) {
-            if (event.getClickedBlock().getState() instanceof InventoryHolder) return;
+            if (event.getClickedBlock() != null && event.getClickedBlock().getState() instanceof InventoryHolder) return;
         }
 
         event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
@@ -173,7 +197,13 @@ public class EggListener implements Listener {
 
         player.playSound(player.getLocation(), Sound.ENTITY_EGG_THROW, 0.5f, 1.2f);
 
-        if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) item.setAmount(item.getAmount() - 1);
+        if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+            if (item.getAmount() > 1) {
+                item.setAmount(item.getAmount() - 1);
+            } else {
+                setHandItem(player, hand, null);
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
@@ -211,17 +241,17 @@ public class EggListener implements Listener {
         }
 
         Location dropLoc = egg.getLocation();
-        boolean gpRefundExpected = false;
 
         if (shooter != null) {
-            if (isPermissionDenied(shooter, dropLoc)) gpRefundExpected = true;
+            boolean gpRefundExpected = isPermissionDenied(shooter, dropLoc, false);
 
             if (shooter.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+                int vanillaEggCountBefore = countVanillaEggs(shooter);
                 ItemStack refundItem = em.createPerchEgg(uses);
                 giveOrDrop(shooter, refundItem);
                 shooter.playSound(shooter.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.5f, 1.5f);
 
-                if (gpRefundExpected) removeOneVanillaEgg(shooter);
+                if (gpRefundExpected) removeOneAddedVanillaEgg(shooter, vanillaEggCountBefore);
             }
         } else {
             ItemStack refundItem = em.createPerchEgg(uses);
@@ -231,19 +261,35 @@ public class EggListener implements Listener {
         egg.remove();
     }
 
-    private void removeOneVanillaEgg(Player player) {
+    private int countVanillaEggs(Player player) {
+        int total = 0;
+        Inventory inv = player.getInventory();
+        for (int i = 0; i < inv.getSize(); i++) {
+            ItemStack item = inv.getItem(i);
+            if (item != null && item.getType() == Material.EGG && !plugin.getEggManager().isPerchEgg(item)) {
+                total += item.getAmount();
+            }
+        }
+        return total;
+    }
+
+    private void removeOneAddedVanillaEgg(Player player, int beforeCount) {
         new BukkitRunnable() {
             @Override
             public void run() {
                 if (!player.isOnline()) return;
+                // Only remove 1 vanilla egg if GP actually injected a new one after hit
+                if (countVanillaEggs(player) <= beforeCount) return;
                 Inventory inv = player.getInventory();
                 for (int i = 0; i < inv.getSize(); i++) {
                     ItemStack item = inv.getItem(i);
-                    if (item != null && item.getType() == Material.EGG) {
-                        if (!plugin.getEggManager().isPerchEgg(item)) {
+                    if (item != null && item.getType() == Material.EGG && !plugin.getEggManager().isPerchEgg(item)) {
+                        if (item.getAmount() > 1) {
                             item.setAmount(item.getAmount() - 1);
-                            break;
+                        } else {
+                            inv.setItem(i, null);
                         }
+                        break;
                     }
                 }
             }
@@ -252,7 +298,8 @@ public class EggListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onMobClickCatch(PlayerInteractEntityEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) return;
+        EquipmentSlot hand = event.getHand();
+        if (hand != EquipmentSlot.HAND && hand != EquipmentSlot.OFF_HAND) return;
 
         Player player = event.getPlayer();
         Entity target = event.getRightClicked();
@@ -268,7 +315,7 @@ public class EggListener implements Listener {
             return;
         }
 
-        ItemStack handItem = player.getInventory().getItemInMainHand();
+        ItemStack handItem = getHandItem(player, hand);
         EggManager em = plugin.getEggManager();
         ConfigManager cm = plugin.getConfigManager();
 
@@ -294,22 +341,23 @@ public class EggListener implements Listener {
 
         if (success) {
             LivingEntity resolvedTarget = livingTarget;
-            boolean hasNonSteedPassenger = false;
+            List<LivingEntity> stackPassengers = new ArrayList<>();
             if (captureStack) {
                 if (livingTarget.getVehicle() instanceof LivingEntity vehicle && !(vehicle instanceof Player)) {
                     resolvedTarget = vehicle;
-                    hasNonSteedPassenger = !isFreeCaptureSteed(livingTarget);
-                } else if (!livingTarget.getPassengers().isEmpty()
-                        && livingTarget.getPassengers().get(0) instanceof LivingEntity p
-                        && !(p instanceof Player)) {
-                    hasNonSteedPassenger = !isFreeCaptureSteed(p);
+                }
+                for (Entity passenger : resolvedTarget.getPassengers()) {
+                    if (passenger instanceof LivingEntity lp && !(lp instanceof Player)) {
+                        stackPassengers.add(lp);
+                    }
                 }
             }
+            boolean hasNonSteedPassenger = stackPassengers.stream().anyMatch(p -> !isFreeCaptureSteed(p));
             boolean freeCapture = isFreeCaptureSteed(resolvedTarget) && !hasNonSteedPassenger;
             if (!freeCapture) {
                 if (uses <= 1) {
                     if (handItem.getAmount() > 1) handItem.setAmount(handItem.getAmount() - 1);
-                    else player.getInventory().setItemInMainHand(null);
+                    else setHandItem(player, hand, null);
                 } else {
                     int newUses = uses - 1;
                     boolean splitStack = handItem.getAmount() > 1;
@@ -331,53 +379,56 @@ public class EggListener implements Listener {
         }
     }
 
-    private void handleFilledEggPlacement(PlayerInteractEvent event, Player player, ItemStack item, EggManager em) {
+    private void handleFilledEggPlacement(PlayerInteractEvent event, Player player, ItemStack item, EquipmentSlot hand, EggManager em) {
         event.setCancelled(true);
         event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
 
         Block block = event.getClickedBlock();
-        if (isPermissionDenied(player, block.getLocation())) {
-            player.sendMessage(plugin.getConfigManager().getMessage("messages.no-permission"));
-            return;
-        }
+        if (block == null) return;
 
         BlockFace face = event.getBlockFace();
         Location spawnLoc = block.getRelative(face).getLocation().add(0.5, 0, 0.5);
         spawnLoc.setYaw(player.getLocation().getYaw() + 180);
 
+        // Check BOTH clicked block and target relative spawn block (prevents claim border bypass) + WG interact/mob-spawning
+        if (isPermissionDenied(player, block.getLocation(), false)
+                || isPermissionDenied(player, spawnLoc, true)) {
+            player.sendMessage(plugin.getConfigManager().getMessage("messages.no-permission"));
+            return;
+        }
+
         if (item.getItemMeta() instanceof SpawnEggMeta meta) {
             EntitySnapshot snapshot = meta.getSpawnedEntity();
             if (snapshot == null) return;
 
-            spawningCustomEgg = true;
             Entity spawned = null;
             try {
                 spawned = snapshot.createEntity(spawnLoc);
             } catch (Exception e) {
                 e.printStackTrace();
-            } finally {
-                spawningCustomEgg = false;
             }
 
-            if (spawned == null) return;
+            if (spawned == null || !spawned.isValid()) {
+                player.sendMessage(plugin.getConfigManager().getMessage("messages.no-permission"));
+                return;
+            }
 
-            ItemStack passengerEgg = em.getPassengerEgg(meta);
-            if (passengerEgg != null && passengerEgg.getItemMeta() instanceof SpawnEggMeta passengerMeta) {
-                EntitySnapshot passengerSnapshot = passengerMeta.getSpawnedEntity();
-                if (passengerSnapshot != null) {
-                    spawningCustomEgg = true;
-                    try {
-                        Entity passenger = passengerSnapshot.createEntity(spawnLoc);
-                        if (passenger != null) {
-                            spawned.addPassenger(passenger);
-                            if (passenger instanceof LivingEntity livingPassenger) {
-                                freezeEntity(livingPassenger, 30);
+            List<ItemStack> passengerEggs = em.getPassengerEggs(meta);
+            for (ItemStack passengerEgg : passengerEggs) {
+                if (passengerEgg != null && passengerEgg.getItemMeta() instanceof SpawnEggMeta passengerMeta) {
+                    EntitySnapshot passengerSnapshot = passengerMeta.getSpawnedEntity();
+                    if (passengerSnapshot != null) {
+                        try {
+                            Entity passenger = passengerSnapshot.createEntity(spawnLoc);
+                            if (passenger != null && passenger.isValid()) {
+                                spawned.addPassenger(passenger);
+                                if (passenger instanceof LivingEntity livingPassenger) {
+                                    freezeEntity(livingPassenger, 30);
+                                }
                             }
+                        } catch (Exception e) {
+                            e.printStackTrace();
                         }
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    } finally {
-                        spawningCustomEgg = false;
                     }
                 }
             }
@@ -392,7 +443,13 @@ public class EggListener implements Listener {
                 spawned.setCustomNameVisible(true);
             }
 
-            if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) item.setAmount(item.getAmount() - 1);
+            if (player.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+                if (item.getAmount() > 1) {
+                    item.setAmount(item.getAmount() - 1);
+                } else {
+                    setHandItem(player, hand, null);
+                }
+            }
 
             if (spawned instanceof LivingEntity livingSpawned) {
                 freezeEntity(livingSpawned, 30);
@@ -403,43 +460,81 @@ public class EggListener implements Listener {
         }
     }
 
+    private void closeViewersOf(Entity entity) {
+        if (entity == null) return;
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            Inventory top = online.getOpenInventory().getTopInventory();
+            if (top != null && top.getHolder() instanceof Entity holder && holder.getUniqueId().equals(entity.getUniqueId())) {
+                online.closeInventory();
+            }
+        }
+    }
+
+    private boolean isNpcEntity(Entity entity) {
+        return entity != null && entity.hasMetadata("NPC");
+    }
+
     private boolean attemptCatchSequence(Player player, LivingEntity clickedTarget, int uses, ItemStack handItem, EggManager em, ConfigManager cm, boolean captureStack) {
         LivingEntity livingTarget = clickedTarget;
-        LivingEntity passengerToCatch = null;
+        List<LivingEntity> passengersToCatch = new ArrayList<>();
 
         if (captureStack) {
             if (clickedTarget.getVehicle() instanceof LivingEntity vehicle && !(vehicle instanceof Player)) {
                 livingTarget = vehicle;
-                passengerToCatch = clickedTarget;
-            } else if (!clickedTarget.getPassengers().isEmpty()) {
-                Entity passenger = clickedTarget.getPassengers().get(0);
+            }
+        }
+
+        // Never capture a mount while a Player is riding it
+        for (Entity p : livingTarget.getPassengers()) {
+            if (p instanceof Player) {
+                player.sendMessage(cm.getMessage("messages.catch-fail-type"));
+                return false;
+            }
+        }
+
+        if (captureStack) {
+            for (Entity passenger : livingTarget.getPassengers()) {
                 if (passenger instanceof LivingEntity livingPassenger && !(passenger instanceof Player)) {
-                    passengerToCatch = livingPassenger;
+                    passengersToCatch.add(livingPassenger);
                 }
             }
         }
 
         if (caughtPlayers.contains(player.getUniqueId()) || entitiesBeingCaught.contains(livingTarget.getUniqueId())) return false;
-        if (passengerToCatch != null && entitiesBeingCaught.contains(passengerToCatch.getUniqueId())) return false;
+        for (LivingEntity p : passengersToCatch) {
+            if (entitiesBeingCaught.contains(p.getUniqueId())) return false;
+        }
 
         if (!player.hasPermission("percheggs.use")) {
             player.sendMessage(cm.getMessage("messages.no-permission"));
             return false;
         }
 
-        if (isPermissionDenied(player, livingTarget.getLocation())) {
+        if (isPermissionDenied(player, livingTarget.getLocation(), false)) {
             player.sendMessage(cm.getMessage("messages.no-permission"));
             return false;
         }
 
-        if (isBlacklisted(livingTarget, cm) || (passengerToCatch != null && isBlacklisted(passengerToCatch, cm))) {
+        if (isNpcEntity(livingTarget) || isBlacklisted(livingTarget, cm) || !em.canCreateSpawnEgg(livingTarget)) {
             player.sendMessage(cm.getMessage("messages.catch-fail-type"));
             return false;
         }
+        for (LivingEntity p : passengersToCatch) {
+            if (isNpcEntity(p) || isBlacklisted(p, cm) || !em.canCreateSpawnEgg(p)) {
+                player.sendMessage(cm.getMessage("messages.catch-fail-type"));
+                return false;
+            }
+        }
 
-        if (!canCatchTamed(player, livingTarget) || (passengerToCatch != null && !canCatchTamed(player, passengerToCatch))) {
+        if (!canCatchTamed(player, livingTarget)) {
             player.sendMessage(cm.getMessage("messages.catch-fail-type"));
             return false;
+        }
+        for (LivingEntity p : passengersToCatch) {
+            if (!canCatchTamed(player, p)) {
+                player.sendMessage(cm.getMessage("messages.catch-fail-type"));
+                return false;
+            }
         }
 
         if (!captureStack) {
@@ -452,38 +547,26 @@ public class EggListener implements Listener {
             }
         }
 
-        ItemStack potentialEgg;
-
-        if (passengerToCatch != null) {
-            livingTarget.eject();
-            passengerToCatch.leaveVehicle();
-
-            potentialEgg = em.createFilledSpawnEggWithPassenger(livingTarget, passengerToCatch);
-
-            livingTarget.addPassenger(passengerToCatch);
-        } else {
-            potentialEgg = em.createFilledSpawnEgg(livingTarget);
-        }
-
-        if (potentialEgg == null) {
-            player.sendMessage(cm.getMessage("messages.catch-fail-type"));
-            return false;
-        }
-
+        // Lock entities & close any open mule/donkey/llama/villager inventories BEFORE starting pull
+        // Entity snapshot is deliberately deferred to completeCatch() to prevent 60-tick chest dupes!
         caughtPlayers.add(player.getUniqueId());
         entitiesBeingCaught.add(livingTarget.getUniqueId());
-        if (passengerToCatch != null) entitiesBeingCaught.add(passengerToCatch.getUniqueId());
+        closeViewersOf(livingTarget);
+        for (LivingEntity p : passengersToCatch) {
+            entitiesBeingCaught.add(p.getUniqueId());
+            closeViewersOf(p);
+        }
 
         prepareEntityForCatch(livingTarget);
         freezeEntity(livingTarget, 60);
 
-        if (passengerToCatch != null) {
-            prepareEntityForCatch(passengerToCatch);
-            freezeEntity(passengerToCatch, 60);
+        for (LivingEntity p : passengersToCatch) {
+            prepareEntityForCatch(p);
+            freezeEntity(p, 60);
         }
 
         final LivingEntity finalLivingTarget = livingTarget;
-        final LivingEntity finalPassengerToCatch = passengerToCatch;
+        final List<LivingEntity> finalPassengers = List.copyOf(passengersToCatch);
         final boolean finalCaptureStack = captureStack;
 
         new BukkitRunnable() {
@@ -492,52 +575,64 @@ public class EggListener implements Listener {
 
             @Override
             public void run() {
-                if (!finalLivingTarget.isValid() || !player.isOnline()) {
-                    if (player.isOnline() && handItem == null) {
-                        ItemStack refund = em.createPerchEgg(uses);
-                        giveOrDrop(player, refund);
-                        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1f, 0.5f);
+                try {
+                    if (!finalLivingTarget.isValid()
+                            || !player.isOnline()
+                            || !finalLivingTarget.getWorld().equals(player.getWorld())) {
+                        if (player.isOnline() && handItem == null) {
+                            ItemStack refund = em.createPerchEgg(uses);
+                            giveOrDrop(player, refund);
+                            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1f, 0.5f);
+                        }
+                        cleanup();
+                        this.cancel();
+                        return;
                     }
 
+                    // Keep viewers closed in case anything bypassed InventoryOpenEvent
+                    closeViewersOf(finalLivingTarget);
+
+                    Location mobLoc = finalLivingTarget.getLocation();
+                    Location playerLoc = player.getLocation().add(0, 1.0, 0);
+                    double distSq = mobLoc.distanceSquared(playerLoc);
+
+                    if (distSq < 0.65 || ticks >= maxTicks) {
+                        completeCatch(player, finalLivingTarget, finalPassengers, finalCaptureStack, em, uses, handItem != null);
+                        cleanup();
+                        this.cancel();
+                        return;
+                    }
+
+                    Vector direction = playerLoc.toVector().subtract(mobLoc.toVector());
+                    if (direction.lengthSquared() > 1.0e-6) {
+                        direction.normalize();
+                        double speed = Math.min(0.6, 0.2 + (ticks * 0.015));
+                        finalLivingTarget.setVelocity(direction.multiply(speed));
+                    }
+
+                    player.getWorld().spawnParticle(Particle.END_ROD, mobLoc.add(0, 0.5, 0), 1, 0, 0, 0, 0);
+
+                    if (ticks % 5 == 0) {
+                        float pitch = 1.0f + (ticks * 0.02f);
+                        player.playSound(mobLoc, Sound.ENTITY_CHICKEN_EGG, 0.1f, pitch);
+                    }
+
+                    ticks++;
+                } catch (Throwable t) {
                     cleanup();
                     this.cancel();
-                    return;
+                    plugin.getLogger().warning("Cancelled egg catch due to unexpected error: " + t.getMessage());
                 }
-
-                Location mobLoc = finalLivingTarget.getLocation();
-                Location playerLoc = player.getLocation().add(0, 1.0, 0);
-                double distSq = mobLoc.distanceSquared(playerLoc);
-
-                if (distSq < 0.65 || ticks >= maxTicks) {
-                    completeCatch(player, finalLivingTarget, finalPassengerToCatch, finalCaptureStack, em, potentialEgg, uses, handItem != null);
-                    cleanup();
-                    this.cancel();
-                    return;
-                }
-
-                Vector direction = playerLoc.toVector().subtract(mobLoc.toVector()).normalize();
-                double speed = 0.2 + (ticks * 0.015);
-                if (speed > 0.6) speed = 0.6;
-
-                finalLivingTarget.setVelocity(direction.multiply(speed));
-
-                player.getWorld().spawnParticle(Particle.END_ROD, mobLoc.add(0, 0.5, 0), 1, 0, 0, 0, 0);
-
-                if (ticks % 5 == 0) {
-                    float pitch = 1.0f + (ticks * 0.02f);
-                    player.playSound(mobLoc, Sound.ENTITY_CHICKEN_EGG, 0.1f, pitch);
-                }
-
-                ticks++;
             }
 
             private void cleanup() {
                 caughtPlayers.remove(player.getUniqueId());
                 entitiesBeingCaught.remove(finalLivingTarget.getUniqueId());
-                if (finalPassengerToCatch != null) entitiesBeingCaught.remove(finalPassengerToCatch.getUniqueId());
-
+                for (LivingEntity p : finalPassengers) {
+                    entitiesBeingCaught.remove(p.getUniqueId());
+                    if (p.isValid()) p.setInvulnerable(false);
+                }
                 if (finalLivingTarget.isValid()) finalLivingTarget.setInvulnerable(false);
-                if (finalPassengerToCatch != null && finalPassengerToCatch.isValid()) finalPassengerToCatch.setInvulnerable(false);
             }
         }.runTaskTimer(plugin, 0L, 1L);
 
@@ -576,20 +671,56 @@ public class EggListener implements Listener {
         return name.equals("HAPPY_GHAST") || name.contains("HORSE") || name.contains("CAMEL") || name.contains("NAUTILUS");
     }
 
-    private void completeCatch(Player player, LivingEntity livingTarget, LivingEntity passengerToCatch, boolean captureStack, EggManager em, ItemStack spawnEgg, int originalUses, boolean wasHandInteraction) {
+    private void completeCatch(Player player, LivingEntity livingTarget, List<LivingEntity> passengersToCatch, boolean captureStack, EggManager em, int originalUses, boolean wasHandInteraction) {
         Location catchLocation = livingTarget.getLocation().add(0, 0.5, 0);
 
-        if (captureStack && passengerToCatch != null && passengerToCatch.isValid()) {
-            passengerToCatch.remove();
-        } else {
-            if (!livingTarget.getPassengers().isEmpty()) {
-                livingTarget.eject();
-            }
-            if (livingTarget.getVehicle() != null) {
-                livingTarget.leaveVehicle();
+        // Close inventories and remove freeze/invulnerable effects cleanly BEFORE taking the final snapshot
+        closeViewersOf(livingTarget);
+        unfreezeEntity(livingTarget);
+        livingTarget.setInvulnerable(false);
+
+        List<LivingEntity> validPassengers = new ArrayList<>();
+        if (captureStack) {
+            for (LivingEntity p : passengersToCatch) {
+                if (p != null && p.isValid() && !isNpcEntity(p)) {
+                    closeViewersOf(p);
+                    unfreezeEntity(p);
+                    p.setInvulnerable(false);
+                    validPassengers.add(p);
+                }
             }
         }
 
+        // Eject passengers prior to snapshotting so neither vehicle nor passengers bake stale vehicle links
+        if (!livingTarget.getPassengers().isEmpty()) {
+            livingTarget.eject();
+        }
+        if (livingTarget.getVehicle() != null) {
+            livingTarget.leaveVehicle();
+        }
+        for (LivingEntity p : validPassengers) {
+            if (p.getVehicle() != null) p.leaveVehicle();
+        }
+
+        // Snapshot live state AT COMPLETION (prevents donkey/mule/llama chest dupe!)
+        ItemStack spawnEgg = validPassengers.isEmpty()
+                ? em.createFilledSpawnEgg(livingTarget)
+                : em.createFilledSpawnEggWithPassengers(livingTarget, validPassengers);
+
+        if (spawnEgg == null) {
+            // Re-attach passengers and abort safely without deleting the mob
+            for (LivingEntity p : validPassengers) {
+                if (p.isValid()) livingTarget.addPassenger(p);
+            }
+            if (!wasHandInteraction) {
+                giveOrDrop(player, em.createPerchEgg(originalUses));
+            }
+            return;
+        }
+
+        for (LivingEntity p : validPassengers) {
+            if (p.isValid()) p.remove();
+        }
         livingTarget.remove();
 
         catchLocation.getWorld().spawnParticle(Particle.CLOUD, catchLocation, 10, 0.3, 0.3, 0.3, 0.1);
@@ -598,7 +729,7 @@ public class EggListener implements Listener {
         giveOrDrop(player, spawnEgg);
 
         boolean freeCapture = isFreeCaptureSteed(livingTarget)
-                && (passengerToCatch == null || !captureStack || isFreeCaptureSteed(passengerToCatch));
+                && validPassengers.stream().allMatch(this::isFreeCaptureSteed);
 
         if (!wasHandInteraction) {
             if (freeCapture) {
@@ -611,18 +742,76 @@ public class EggListener implements Listener {
         }
     }
 
-    private boolean isPermissionDenied(Player player, Location loc) {
-        if (Bukkit.getPluginManager().getPlugin("GriefPrevention") == null) return false;
-        try {
-            if (GriefPrevention.instance != null) {
-                Claim claim = GriefPrevention.instance.dataStore.getClaimAt(loc, false, null);
-                if (claim != null) {
-                    String denyReason = claim.allowBuild(player, Material.AIR);
-                    if (denyReason == null) denyReason = claim.allowContainers(player);
-                    return denyReason != null;
+    static boolean isPermissionDenied(Player player, Location loc, boolean checkMobSpawning) {
+        if (loc == null || loc.getWorld() == null) return true;
+
+        // 1. GriefPrevention claim trust check
+        if (Bukkit.getPluginManager().getPlugin("GriefPrevention") != null) {
+            try {
+                if (GriefPrevention.instance != null) {
+                    Claim claim = GriefPrevention.instance.dataStore.getClaimAt(loc, false, null);
+                    if (claim != null) {
+                        String denyReason = claim.allowBuild(player, Material.AIR);
+                        if (denyReason == null) denyReason = claim.allowContainers(player);
+                        if (denyReason != null) return true;
+                    }
                 }
-            }
-        } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+        }
+
+        // 2. WorldGuard interact & mob-spawning flag checks (via reflection)
+        if (Bukkit.getPluginManager().getPlugin("WorldGuard") != null) {
+            try {
+                Class<?> wgClass = Class.forName("com.sk89q.worldguard.WorldGuard");
+                Object wg = wgClass.getMethod("getInstance").invoke(null);
+                Object platform = wg.getClass().getMethod("getPlatform").invoke(wg);
+
+                Class<?> wgPluginClass = Class.forName("com.sk89q.worldguard.bukkit.WorldGuardPlugin");
+                Object wgPlugin = wgPluginClass.getMethod("inst").invoke(null);
+                Object localPlayer = wgPluginClass.getMethod("wrapPlayer", Player.class).invoke(wgPlugin, player);
+
+                Class<?> bukkitAdapter = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter");
+                Object weWorld = bukkitAdapter.getMethod("adapt", World.class).invoke(null, loc.getWorld());
+
+                Object sessionManager = platform.getClass().getMethod("getSessionManager").invoke(platform);
+                Class<?> localPlayerClass = Class.forName("com.sk89q.worldguard.LocalPlayer");
+                Class<?> weWorldClass = Class.forName("com.sk89q.worldedit.world.World");
+                boolean hasBypass = Boolean.TRUE.equals(
+                        sessionManager.getClass().getMethod("hasBypass", localPlayerClass, weWorldClass)
+                                .invoke(sessionManager, localPlayer, weWorld)
+                );
+
+                if (!hasBypass) {
+                    Object regionContainer = platform.getClass().getMethod("getRegionContainer").invoke(platform);
+                    Object query = regionContainer.getClass().getMethod("createQuery").invoke(regionContainer);
+                    Object weLoc = bukkitAdapter.getMethod("adapt", Location.class).invoke(null, loc);
+
+                    Class<?> weLocClass = Class.forName("com.sk89q.worldedit.util.Location");
+                    Class<?> stateFlagClass = Class.forName("com.sk89q.worldguard.protection.flags.StateFlag");
+                    Class<?> flagsClass = Class.forName("com.sk89q.worldguard.protection.flags.Flags");
+                    Object interactFlag = flagsClass.getField("INTERACT").get(null);
+                    Object mobSpawningFlag = flagsClass.getField("MOB_SPAWNING").get(null);
+
+                    Object stateFlagArrayClass = Array.newInstance(stateFlagClass, 1);
+                    Method testState = query.getClass().getMethod("testState", weLocClass, localPlayerClass, stateFlagArrayClass.getClass());
+
+                    Object interactArr = Array.newInstance(stateFlagClass, 1);
+                    Array.set(interactArr, 0, interactFlag);
+                    if (!Boolean.TRUE.equals(testState.invoke(query, weLoc, localPlayer, interactArr))) {
+                        return true;
+                    }
+
+                    if (checkMobSpawning) {
+                        Object mobArr = Array.newInstance(stateFlagClass, 1);
+                        Array.set(mobArr, 0, mobSpawningFlag);
+                        if (!Boolean.TRUE.equals(testState.invoke(query, weLoc, localPlayer, mobArr))) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
         return false;
     }
 
@@ -672,10 +861,9 @@ public class EggListener implements Listener {
     }
 
     private void giveOrDrop(Player player, ItemStack item) {
-        if (player.getInventory().firstEmpty() != -1) {
-            player.getInventory().addItem(item);
-        } else {
-            player.getWorld().dropItem(player.getLocation(), item);
+        var overflow = player.getInventory().addItem(item);
+        for (ItemStack extra : overflow.values()) {
+            player.getWorld().dropItem(player.getLocation(), extra);
         }
     }
 }

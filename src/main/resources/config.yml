@@ -37,7 +37,7 @@ sounds:
     pitch: 1.0
 
 particles:
-  catch: VILLAGER_HAPPY
+  catch: HAPPY_VILLAGER
   spawn: CLOUD
 
 blacklist:

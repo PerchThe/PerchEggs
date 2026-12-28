@@ -4,11 +4,14 @@ import me.perch.Eggs;
 import me.perch.util.ColorUtil;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
+import org.bukkit.Registry;
 import org.bukkit.Sound;
 import org.bukkit.configuration.ConfigurationSection;
 
 import java.util.List;
+import java.util.Locale;
 
 public class ConfigManager {
 
@@ -69,6 +72,24 @@ public class ConfigManager {
 
     public List<String> getBlacklist() { return plugin.getConfig().getStringList("blacklist"); }
 
+    private Sound resolveSound(String rawName) {
+        if (rawName == null || rawName.isBlank()) return null;
+        String lower = rawName.trim().toLowerCase(Locale.ROOT);
+        NamespacedKey key = NamespacedKey.fromString(lower);
+        if (key != null) {
+            Sound s = Registry.SOUNDS.get(key);
+            if (s != null) return s;
+        }
+        Sound dotted = Registry.SOUNDS.get(NamespacedKey.minecraft(lower.replace('_', '.')));
+        if (dotted != null) return dotted;
+        for (Sound s : Registry.SOUNDS) {
+            if (s.getKey().getKey().replace('.', '_').equalsIgnoreCase(lower)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
     public SoundData getSound(String type) {
         String path = "sounds." + type;
 
@@ -78,27 +99,20 @@ public class ConfigManager {
             double volume = section.getDouble("volume", 1.0);
             double pitch = section.getDouble("pitch", 1.0);
 
-            try {
-                return new SoundData(Sound.valueOf(soundName), (float) volume, (float) pitch);
-            } catch (Exception e) {
-                return null;
-            }
-        }
-        else {
+            Sound sound = resolveSound(soundName);
+            return sound != null ? new SoundData(sound, (float) volume, (float) pitch) : null;
+        } else {
             String name = plugin.getConfig().getString(path);
-            if (name == null) return null;
-            try {
-                return new SoundData(Sound.valueOf(name), 1.0f, 1.0f);
-            } catch (IllegalArgumentException e) {
-                return null;
-            }
+            Sound sound = resolveSound(name);
+            return sound != null ? new SoundData(sound, 1.0f, 1.0f) : null;
         }
     }
 
     public Particle getParticle(String type) {
         String name = plugin.getConfig().getString("particles." + type);
         if (name == null) return null;
-        try { return Particle.valueOf(name); } catch (IllegalArgumentException e) { return null; }
+        if (name.equalsIgnoreCase("VILLAGER_HAPPY")) name = "HAPPY_VILLAGER";
+        try { return Particle.valueOf(name.toUpperCase(Locale.ROOT)); } catch (IllegalArgumentException e) { return null; }
     }
 
     public record SoundData(Sound sound, float volume, float pitch) {}

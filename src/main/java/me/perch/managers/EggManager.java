@@ -38,6 +38,7 @@ public class EggManager {
     private final NamespacedKey keyOriginalName;
     private final NamespacedKey keyProjectileUses;
     private final NamespacedKey keyPassengerEgg;
+    private final NamespacedKey keyPassengerEggs;
 
     public EggManager(Eggs plugin) {
         this.plugin = plugin;
@@ -48,12 +49,20 @@ public class EggManager {
         this.keyOriginalName = new NamespacedKey("percheggs", "original_name");
         this.keyProjectileUses = new NamespacedKey("percheggs", "projectile_uses");
         this.keyPassengerEgg = new NamespacedKey("percheggs", "passenger_egg");
+        this.keyPassengerEggs = new NamespacedKey("percheggs", "passenger_eggs");
     }
 
     public NamespacedKey getKeyUses() { return keyUses; }
     public NamespacedKey getKeyOriginalName() { return keyOriginalName; }
     public NamespacedKey getKeyProjectileUses() { return keyProjectileUses; }
     public NamespacedKey getKeyPassengerEgg() { return keyPassengerEgg; }
+
+    public boolean canCreateSpawnEgg(LivingEntity entity) {
+        if (entity == null) return false;
+        String matName = entity.getType().name() + "_SPAWN_EGG";
+        Material eggMat = Material.getMaterial(matName);
+        return eggMat != null || entity.getType().name().equals("MUSHROOM_COW");
+    }
 
     public boolean isPerchEgg(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return false;
@@ -110,36 +119,48 @@ public class EggManager {
     }
 
     public ItemStack createFilledSpawnEggWithPassenger(LivingEntity vehicle, LivingEntity passenger) {
+        return createFilledSpawnEggWithPassengers(vehicle, List.of(passenger));
+    }
+
+    public ItemStack createFilledSpawnEggWithPassengers(LivingEntity vehicle, List<LivingEntity> passengers) {
+        if (passengers == null || passengers.isEmpty()) {
+            return createFilledSpawnEgg(vehicle);
+        }
         ItemStack vehicleEgg = createFilledSpawnEgg(vehicle);
         if (vehicleEgg == null) return null;
 
-        ItemStack passengerEgg = createFilledSpawnEgg(passenger);
-        if (passengerEgg == null) return null;
+        List<ItemStack> passengerEggs = new ArrayList<>();
+        for (LivingEntity passenger : passengers) {
+            ItemStack pEgg = createFilledSpawnEgg(passenger);
+            if (pEgg == null) return null;
+            passengerEggs.add(pEgg);
+        }
 
         ItemMeta meta = vehicleEgg.getItemMeta();
         if (!(meta instanceof SpawnEggMeta spawnEggMeta)) return vehicleEgg;
 
         try {
-            byte[] passengerEggBytes = serializeItemStack(passengerEgg);
-            spawnEggMeta.getPersistentDataContainer().set(keyPassengerEgg, PersistentDataType.BYTE_ARRAY, passengerEggBytes);
+            if (passengerEggs.size() == 1) {
+                byte[] passengerEggBytes = serializeItemStack(passengerEggs.get(0));
+                spawnEggMeta.getPersistentDataContainer().set(keyPassengerEgg, PersistentDataType.BYTE_ARRAY, passengerEggBytes);
+            } else {
+                byte[] listBytes = serializeItemStackList(passengerEggs);
+                spawnEggMeta.getPersistentDataContainer().set(keyPassengerEggs, PersistentDataType.BYTE_ARRAY, listBytes);
+            }
 
             List<Component> lore = spawnEggMeta.lore();
             if (lore == null) lore = new ArrayList<>();
 
-            String passengerName = formatKey(passenger.getType().name());
-
-            if (passenger instanceof Ageable ageable && !ageable.isAdult()) {
-                passengerName += " (Baby)";
-            }
-
-            Component passengerLine = plugin.getConfigManager()
-                    .parse("<white>Passenger: <#FFFF3A>" + passengerName)
-                    .decoration(TextDecoration.ITALIC, false);
-
-            if (lore.size() >= 1) {
-                lore.add(1, passengerLine);
-            } else {
-                lore.add(passengerLine);
+            int insertIdx = Math.min(1, lore.size());
+            for (LivingEntity passenger : passengers) {
+                String passengerName = formatKey(passenger.getType().name());
+                if (passenger instanceof Ageable ageable && !ageable.isAdult()) {
+                    passengerName += " (Baby)";
+                }
+                Component passengerLine = plugin.getConfigManager()
+                        .parse("<white>Passenger: <#FFFF3A>" + passengerName)
+                        .decoration(TextDecoration.ITALIC, false);
+                lore.add(insertIdx++, passengerLine);
             }
 
             spawnEggMeta.lore(lore);
@@ -153,18 +174,63 @@ public class EggManager {
     }
 
     public ItemStack getPassengerEgg(ItemMeta meta) {
-        if (meta == null) return null;
-        if (!meta.getPersistentDataContainer().has(keyPassengerEgg, PersistentDataType.BYTE_ARRAY)) return null;
+        List<ItemStack> list = getPassengerEggs(meta);
+        return list.isEmpty() ? null : list.get(0);
+    }
 
-        byte[] bytes = meta.getPersistentDataContainer().get(keyPassengerEgg, PersistentDataType.BYTE_ARRAY);
-        if (bytes == null) return null;
+    public List<ItemStack> getPassengerEggs(ItemMeta meta) {
+        List<ItemStack> result = new ArrayList<>();
+        if (meta == null) return result;
 
-        try {
-            return deserializeItemStack(bytes);
-        } catch (Exception e) {
-            e.printStackTrace();
-            return null;
+        var pdc = meta.getPersistentDataContainer();
+        if (pdc.has(keyPassengerEggs, PersistentDataType.BYTE_ARRAY)) {
+            byte[] bytes = pdc.get(keyPassengerEggs, PersistentDataType.BYTE_ARRAY);
+            if (bytes != null) {
+                try {
+                    result.addAll(deserializeItemStackList(bytes));
+                    return result;
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
         }
+
+        if (pdc.has(keyPassengerEgg, PersistentDataType.BYTE_ARRAY)) {
+            byte[] bytes = pdc.get(keyPassengerEgg, PersistentDataType.BYTE_ARRAY);
+            if (bytes != null) {
+                try {
+                    ItemStack single = deserializeItemStack(bytes);
+                    if (single != null) result.add(single);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }
+        return result;
+    }
+
+    private byte[] serializeItemStackList(List<ItemStack> items) throws Exception {
+        ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
+        try (BukkitObjectOutputStream out = new BukkitObjectOutputStream(byteOut)) {
+            out.writeInt(items.size());
+            for (ItemStack item : items) {
+                out.writeObject(item);
+            }
+        }
+        return byteOut.toByteArray();
+    }
+
+    private List<ItemStack> deserializeItemStackList(byte[] bytes) throws Exception {
+        List<ItemStack> list = new ArrayList<>();
+        ByteArrayInputStream byteIn = new ByteArrayInputStream(bytes);
+        try (BukkitObjectInputStream in = new BukkitObjectInputStream(byteIn)) {
+            int count = in.readInt();
+            for (int i = 0; i < count; i++) {
+                ItemStack item = (ItemStack) in.readObject();
+                if (item != null) list.add(item);
+            }
+        }
+        return list;
     }
 
     private byte[] serializeItemStack(ItemStack item) throws Exception {

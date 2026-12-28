@@ -58,7 +58,6 @@ public class SafariNetConverter implements Listener {
 
     private final Eggs plugin;
     private final Set<UUID> notifiedPlayers = ConcurrentHashMap.newKeySet();
-    private boolean releasingSafariNet = false;
 
     // Cached NMS reflection handles (lazy-initialized once)
     private volatile boolean nmsInitialized = false;
@@ -95,6 +94,8 @@ public class SafariNetConverter implements Listener {
     private Method craftEntityReadBukkitValues;
     private Method nmsEntityAbsSnapTo;
     private Method levelAddWithUUID;
+    private Method levelTryAddFreshEntityWithPassengers;
+    private Method nmsEntityGetSelfAndPassengers;
 
     public SafariNetConverter(Eggs plugin) {
         this.plugin = plugin;
@@ -124,6 +125,39 @@ public class SafariNetConverter implements Listener {
         return lower.contains("safarinet") || lower.contains("safari net");
     }
 
+    private boolean hasAuthenticSafariNetTag(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return false;
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            for (var key : meta.getPersistentDataContainer().getKeys()) {
+                if (key.getNamespace().toLowerCase(Locale.ROOT).contains("safarinet")
+                        || key.getKey().toLowerCase(Locale.ROOT).contains("safarinet")) {
+                    return true;
+                }
+            }
+        }
+        initNmsIfNeeded();
+        if (!nmsAvailable) return false;
+        try {
+            Object nmsItem = craftItemAsNmsCopy.invoke(null, item);
+            if (nmsItem == null) return false;
+            Object components = nmsItemGetComponents.invoke(nmsItem);
+            if (components == null) return false;
+            Object customData = componentMapGet.invoke(components, dataComponentCustomData);
+            if (customData == null) return false;
+            Object tag = customDataCopyTag.invoke(customData);
+            if (tag == null) return false;
+            @SuppressWarnings("unchecked")
+            Set<String> keys = (Set<String>) compoundKeySet.invoke(tag);
+            for (String k : keys) {
+                if (k != null && k.toLowerCase(Locale.ROOT).contains("safarinet")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
     private EmptySafariType detectEmptySafariNet(ItemStack item) {
         if (item == null || item.getType().isAir() || !item.hasItemMeta()) return null;
         if (plugin.getEggManager().isPerchEgg(item)) return null;
@@ -131,6 +165,9 @@ public class SafariNetConverter implements Listener {
 
         // If it carries filled SafariNetData NBT, it is NOT empty
         if (readSafariNetDataBase64(item) != null) return null;
+
+        // Require an authentic SafariNet PDC/CustomData tag so renamed vanilla spawn eggs CANNOT forge 20-use Mob Eggs!
+        if (!hasAuthenticSafariNetTag(item)) return null;
 
         String plainName = getPlainDisplayName(item);
         if (!isLegacySafariNetName(plainName)) return null;
@@ -142,7 +179,6 @@ public class SafariNetConverter implements Listener {
         if (lower.contains("single-use") || lower.contains("singleuse")) {
             return EmptySafariType.SINGLE_USE;
         }
-        // Fallback: if enchanted/glowing treat as reusable, else single-use
         return !item.getEnchantments().isEmpty() ? EmptySafariType.REUSABLE : EmptySafariType.SINGLE_USE;
     }
 
@@ -193,10 +229,17 @@ public class SafariNetConverter implements Listener {
     // Event listeners
     // -------------------------------------------------------------------------
 
-    @EventHandler(priority = EventPriority.HIGHEST)
-    public void onMobSpawn(CreatureSpawnEvent event) {
-        if (releasingSafariNet) {
-            event.setCancelled(false);
+    private ItemStack getHandItem(Player player, EquipmentSlot hand) {
+        return (hand == EquipmentSlot.OFF_HAND)
+                ? player.getInventory().getItemInOffHand()
+                : player.getInventory().getItemInMainHand();
+    }
+
+    private void setHandItem(Player player, EquipmentSlot hand, ItemStack item) {
+        if (hand == EquipmentSlot.OFF_HAND) {
+            player.getInventory().setItemInOffHand(item);
+        } else {
+            player.getInventory().setItemInMainHand(item);
         }
     }
 
@@ -265,14 +308,15 @@ public class SafariNetConverter implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) return;
+        EquipmentSlot handSlot = event.getHand();
+        if (handSlot != EquipmentSlot.HAND && handSlot != EquipmentSlot.OFF_HAND) return;
         Player player = event.getPlayer();
-        ItemStack hand = player.getInventory().getItemInMainHand();
+        ItemStack hand = getHandItem(player, handSlot);
 
         EmptySafariType emptyType = detectEmptySafariNet(hand);
         if (emptyType != null) {
             event.setCancelled(true);
-            player.getInventory().setItemInMainHand(createConvertedEgg(emptyType, hand.getAmount()));
+            setHandItem(player, handSlot, createConvertedEgg(emptyType, hand.getAmount()));
             notifyConverted(player);
             return;
         }
@@ -283,7 +327,8 @@ public class SafariNetConverter implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onInteract(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) return;
+        EquipmentSlot handSlot = event.getHand();
+        if (handSlot != EquipmentSlot.HAND && handSlot != EquipmentSlot.OFF_HAND) return;
         if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
 
         Player player = event.getPlayer();
@@ -295,7 +340,7 @@ public class SafariNetConverter implements Listener {
         if (emptyType != null) {
             event.setCancelled(true);
             event.setUseItemInHand(Event.Result.DENY);
-            player.getInventory().setItemInMainHand(createConvertedEgg(emptyType, item.getAmount()));
+            setHandItem(player, handSlot, createConvertedEgg(emptyType, item.getAmount()));
             notifyConverted(player);
             return;
         }
@@ -317,19 +362,20 @@ public class SafariNetConverter implements Listener {
             event.setCancelled(true);
             event.setUseItemInHand(Event.Result.DENY);
 
-            if (isPermissionDenied(player, clicked.getLocation())) {
-                player.sendMessage(plugin.getConfigManager().getMessage("messages.no-permission"));
-                return;
-            }
-
             BlockFace face = event.getBlockFace();
             Location spawnLoc = clicked.getRelative(face).getLocation().add(0.5, 0.0, 0.5);
             spawnLoc.setYaw(player.getLocation().getYaw() + 180.0f);
 
+            if (EggListener.isPermissionDenied(player, clicked.getLocation(), false)
+                    || EggListener.isPermissionDenied(player, spawnLoc, true)) {
+                player.sendMessage(plugin.getConfigManager().getMessage("messages.no-permission"));
+                return;
+            }
+
             ReleaseOutcome outcome = spawnFromSafariNetBase64(base64, item, spawnLoc);
             if (!outcome.success) {
                 player.sendMessage(plugin.getConfigManager().parse(
-                        "&8» &cCould not release this legacy SafariNet — please contact staff!"));
+                        "&8» &cCould not release this legacy SafariNet here."));
                 return;
             }
 
@@ -337,7 +383,7 @@ public class SafariNetConverter implements Listener {
                 if (item.getAmount() > 1) {
                     item.setAmount(item.getAmount() - 1);
                 } else {
-                    player.getInventory().setItemInMainHand(null);
+                    setHandItem(player, handSlot, null);
                 }
             }
 
@@ -346,10 +392,9 @@ public class SafariNetConverter implements Listener {
 
             if (outcome.reusable) {
                 ItemStack converted = createConvertedEgg(EmptySafariType.REUSABLE, 1);
-                if (player.getInventory().firstEmpty() != -1) {
-                    player.getInventory().addItem(converted);
-                } else {
-                    player.getWorld().dropItem(player.getLocation(), converted);
+                var overflow = player.getInventory().addItem(converted);
+                for (ItemStack extra : overflow.values()) {
+                    player.getWorld().dropItem(player.getLocation(), extra);
                 }
                 player.sendMessage(plugin.getConfigManager().parse(
                         "&8» &fReleased your mob and converted the reusable SafariNet into a &#48ab76Mob Egg&f!"));
@@ -358,22 +403,6 @@ public class SafariNetConverter implements Listener {
             event.setCancelled(true);
             event.setUseItemInHand(Event.Result.DENY);
         }
-    }
-
-    private boolean isPermissionDenied(Player player, Location loc) {
-        if (Bukkit.getPluginManager().getPlugin("GriefPrevention") == null) return false;
-        try {
-            if (GriefPrevention.instance != null) {
-                Claim claim = GriefPrevention.instance.dataStore.getClaimAt(loc, false, null);
-                if (claim != null) {
-                    String denyReason = claim.allowBuild(player, Material.AIR);
-                    if (denyReason == null) denyReason = claim.allowContainers(player);
-                    return denyReason != null;
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
     }
 
     // -------------------------------------------------------------------------
@@ -454,6 +483,17 @@ public class SafariNetConverter implements Listener {
                 nmsEntityAbsSnapTo = nmsEntityClass.getMethod("absSnapTo", double.class, double.class, double.class, float.class, float.class);
 
                 levelAddWithUUID = serverLevelClass.getMethod("addWithUUID", nmsEntityClass, CreatureSpawnEvent.SpawnReason.class);
+                try {
+                    levelTryAddFreshEntityWithPassengers = serverLevelClass.getMethod(
+                            "tryAddFreshEntityWithPassengers", nmsEntityClass, CreatureSpawnEvent.SpawnReason.class);
+                } catch (NoSuchMethodException ignored) {
+                    levelTryAddFreshEntityWithPassengers = null;
+                }
+                try {
+                    nmsEntityGetSelfAndPassengers = nmsEntityClass.getMethod("getSelfAndPassengers");
+                } catch (NoSuchMethodException ignored) {
+                    nmsEntityGetSelfAndPassengers = null;
+                }
 
                 nmsAvailable = true;
             } catch (Throwable t) {
@@ -565,11 +605,21 @@ public class SafariNetConverter implements Listener {
 
             nmsEntityAbsSnapTo.invoke(nmsEntity, loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), loc.getPitch());
             Object added;
-            releasingSafariNet = true;
-            try {
+            if (levelTryAddFreshEntityWithPassengers != null) {
+                added = levelTryAddFreshEntityWithPassengers.invoke(serverLevel, nmsEntity, CreatureSpawnEvent.SpawnReason.SPAWNER_EGG);
+            } else {
                 added = levelAddWithUUID.invoke(serverLevel, nmsEntity, CreatureSpawnEvent.SpawnReason.SPAWNER_EGG);
-            } finally {
-                releasingSafariNet = false;
+                if (Boolean.TRUE.equals(added) && nmsEntityGetSelfAndPassengers != null) {
+                    Object streamObj = nmsEntityGetSelfAndPassengers.invoke(nmsEntity);
+                    if (streamObj instanceof java.util.stream.Stream<?> stream) {
+                        stream.skip(1).forEach(passenger -> {
+                            try {
+                                nmsEntityAbsSnapTo.invoke(passenger, loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), loc.getPitch());
+                                levelAddWithUUID.invoke(serverLevel, passenger, CreatureSpawnEvent.SpawnReason.SPAWNER_EGG);
+                            } catch (Throwable ignored) {}
+                        });
+                    }
+                }
             }
 
             if (bukkitEntity instanceof Entity entity && !entity.getWorld().getName().equals(world.getName())) {
