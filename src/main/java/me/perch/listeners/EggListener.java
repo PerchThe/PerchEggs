@@ -787,13 +787,14 @@ public class EggListener implements Listener {
                     Object weLoc = bukkitAdapter.getMethod("adapt", Location.class).invoke(null, loc);
 
                     Class<?> weLocClass = Class.forName("com.sk89q.worldedit.util.Location");
+                    Class<?> regionAssociableClass = Class.forName("com.sk89q.worldguard.protection.association.RegionAssociable");
                     Class<?> stateFlagClass = Class.forName("com.sk89q.worldguard.protection.flags.StateFlag");
                     Class<?> flagsClass = Class.forName("com.sk89q.worldguard.protection.flags.Flags");
                     Object interactFlag = flagsClass.getField("INTERACT").get(null);
                     Object mobSpawningFlag = flagsClass.getField("MOB_SPAWNING").get(null);
 
                     Object stateFlagArrayClass = Array.newInstance(stateFlagClass, 1);
-                    Method testState = query.getClass().getMethod("testState", weLocClass, localPlayerClass, stateFlagArrayClass.getClass());
+                    Method testState = query.getClass().getMethod("testState", weLocClass, regionAssociableClass, stateFlagArrayClass.getClass());
 
                     Object interactArr = Array.newInstance(stateFlagClass, 1);
                     Array.set(interactArr, 0, interactFlag);
