@@ -22,6 +22,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockDispenseEvent;
+import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
@@ -403,7 +404,7 @@ public class EggListener implements Listener {
 
             Entity spawned = null;
             try {
-                spawned = snapshot.createEntity(spawnLoc);
+                spawned = spawnSnapshotAsEgg(snapshot, spawnLoc);
             } catch (Exception e) {
                 e.printStackTrace();
             }
@@ -419,7 +420,7 @@ public class EggListener implements Listener {
                     EntitySnapshot passengerSnapshot = passengerMeta.getSpawnedEntity();
                     if (passengerSnapshot != null) {
                         try {
-                            Entity passenger = passengerSnapshot.createEntity(spawnLoc);
+                            Entity passenger = spawnSnapshotAsEgg(passengerSnapshot, spawnLoc);
                             if (passenger != null && passenger.isValid()) {
                                 spawned.addPassenger(passenger);
                                 if (passenger instanceof LivingEntity livingPassenger) {
@@ -744,6 +745,59 @@ public class EggListener implements Listener {
                 giveOrDrop(player, returnedEmpty);
             }
         }
+    }
+
+    private static volatile boolean snapshotSpawnInit = false;
+    private static Method craftEntityGetHandleMethod;
+    private static Method nmsEntitySnapToMethod;
+    private static Method craftWorldAddEntityWithPassengersMethod;
+
+    /**
+     * Spawns an EntitySnapshot using {@link CreatureSpawnEvent.SpawnReason#SPAWNER_EGG} instead of
+     * Bukkit's default {@code SpawnReason.CUSTOM}, so GPFlags' "NoMonsterSpawn/NoMobSpawn Flag Ignores
+     * Spawners and Eggs" setting (and other spawn-reason-aware plugins) treat Mob Eggs like spawn eggs.
+     */
+    private static Entity spawnSnapshotAsEgg(EntitySnapshot snapshot, Location loc) {
+        World world = loc.getWorld();
+        if (world == null) return null;
+
+        if (!snapshotSpawnInit) {
+            snapshotSpawnInit = true;
+            try {
+                Class<?> craftEntityClass = Class.forName("org.bukkit.craftbukkit.entity.CraftEntity");
+                craftEntityGetHandleMethod = craftEntityClass.getMethod("getHandle");
+                Class<?> nmsEntityClass = craftEntityGetHandleMethod.getReturnType();
+                try {
+                    nmsEntitySnapToMethod = nmsEntityClass.getMethod("absSnapTo", double.class, double.class, double.class, float.class, float.class);
+                } catch (NoSuchMethodException e) {
+                    nmsEntitySnapToMethod = nmsEntityClass.getMethod("setPos", double.class, double.class, double.class);
+                }
+                Class<?> craftWorldClass = Class.forName("org.bukkit.craftbukkit.CraftWorld");
+                craftWorldAddEntityWithPassengersMethod = craftWorldClass.getMethod(
+                        "addEntityWithPassengers", nmsEntityClass, CreatureSpawnEvent.SpawnReason.class);
+            } catch (Throwable ignored) {
+                craftEntityGetHandleMethod = null;
+                nmsEntitySnapToMethod = null;
+                craftWorldAddEntityWithPassengersMethod = null;
+            }
+        }
+
+        if (craftEntityGetHandleMethod != null && nmsEntitySnapToMethod != null && craftWorldAddEntityWithPassengersMethod != null) {
+            try {
+                Entity unspawned = snapshot.createEntity(world);
+                Object nmsEntity = craftEntityGetHandleMethod.invoke(unspawned);
+                if (nmsEntitySnapToMethod.getParameterCount() == 5) {
+                    nmsEntitySnapToMethod.invoke(nmsEntity, loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), loc.getPitch());
+                } else {
+                    nmsEntitySnapToMethod.invoke(nmsEntity, loc.getX(), loc.getY(), loc.getZ());
+                }
+                craftWorldAddEntityWithPassengersMethod.invoke(world, nmsEntity, CreatureSpawnEvent.SpawnReason.SPAWNER_EGG);
+                return unspawned;
+            } catch (Throwable ignored) {
+                // Fall back to Bukkit API below
+            }
+        }
+        return snapshot.createEntity(loc);
     }
 
     static boolean isPermissionDenied(Player player, Location loc, boolean checkMobSpawning) {
