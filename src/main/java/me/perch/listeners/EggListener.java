@@ -462,9 +462,13 @@ public class EggListener implements Listener {
 
     private void closeViewersOf(Entity entity) {
         if (entity == null) return;
+        org.bukkit.World entityWorld = entity.getWorld();
         for (Player online : Bukkit.getOnlinePlayers()) {
+            // Only inspect viewers in the same world so parallel world ticking (Universe/Moonrise)
+            // never touches another world's tick thread, and use getHolder(false) to avoid BlockState snapshots.
+            if (!online.getWorld().equals(entityWorld)) continue;
             Inventory top = online.getOpenInventory().getTopInventory();
-            if (top != null && top.getHolder() instanceof Entity holder && holder.getUniqueId().equals(entity.getUniqueId())) {
+            if (top != null && top.getHolder(false) instanceof Entity holder && holder.getUniqueId().equals(entity.getUniqueId())) {
                 online.closeInventory();
             }
         }
