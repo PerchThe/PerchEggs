@@ -51,6 +51,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.logging.Level;
 
 public class EggListener implements Listener {
 
@@ -428,7 +429,7 @@ public class EggListener implements Listener {
                                 }
                             }
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            plugin.getLogger().log(Level.WARNING, "Failed to spawn passenger from Mob Egg", e);
                         }
                     }
                 }
@@ -896,6 +897,11 @@ public class EggListener implements Listener {
                     loc.getWorld().playSound(loc, Sound.ENTITY_CHICKEN_EGG, 0.1f, 0.5f);
                     if (entity != null && entity.isValid()) {
                         unfreezeEntity(entity);
+                        for (Entity passenger : entity.getPassengers()) {
+                            if (passenger instanceof LivingEntity livingPassenger) {
+                                unfreezeEntity(livingPassenger);
+                            }
+                        }
                         entity.setVelocity(new Vector(0, -0.05, 0));
                     }
                     this.cancel();

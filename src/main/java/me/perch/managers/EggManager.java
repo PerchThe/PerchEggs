@@ -28,6 +28,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.logging.Level;
 
 public class EggManager {
 
@@ -190,7 +192,7 @@ public class EggManager {
                     result.addAll(deserializeItemStackList(bytes));
                     return result;
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    plugin.getLogger().log(Level.WARNING, "Failed to deserialize passenger egg list", e);
                 }
             }
         }
@@ -202,11 +204,17 @@ public class EggManager {
                     ItemStack single = deserializeItemStack(bytes);
                     if (single != null) result.add(single);
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    plugin.getLogger().log(Level.WARNING, "Failed to deserialize passenger egg", e);
                 }
             }
         }
         return result;
+    }
+
+    private static boolean isJavaSerialized(byte[] bytes) {
+        return bytes != null && bytes.length >= 2
+                && bytes[0] == (byte) 0xAC
+                && bytes[1] == (byte) 0xED;
     }
 
     private byte[] serializeItemStackList(List<ItemStack> items) throws Exception {
@@ -214,7 +222,7 @@ public class EggManager {
         try (BukkitObjectOutputStream out = new BukkitObjectOutputStream(byteOut)) {
             out.writeInt(items.size());
             for (ItemStack item : items) {
-                out.writeObject(item);
+                out.writeObject(item.serializeAsBytes());
             }
         }
         return byteOut.toByteArray();
@@ -222,30 +230,57 @@ public class EggManager {
 
     private List<ItemStack> deserializeItemStackList(byte[] bytes) throws Exception {
         List<ItemStack> list = new ArrayList<>();
+        if (bytes == null || bytes.length == 0) return list;
+
+        if (!isJavaSerialized(bytes)) {
+            ItemStack single = ItemStack.deserializeBytes(bytes);
+            if (single != null) list.add(single);
+            return list;
+        }
+
         ByteArrayInputStream byteIn = new ByteArrayInputStream(bytes);
         try (BukkitObjectInputStream in = new BukkitObjectInputStream(byteIn)) {
             int count = in.readInt();
             for (int i = 0; i < count; i++) {
-                ItemStack item = (ItemStack) in.readObject();
+                ItemStack item = decodeDeserializedObject(in.readObject());
                 if (item != null) list.add(item);
             }
         }
         return list;
     }
 
-    private byte[] serializeItemStack(ItemStack item) throws Exception {
-        ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
-        try (BukkitObjectOutputStream out = new BukkitObjectOutputStream(byteOut)) {
-            out.writeObject(item);
-        }
-        return byteOut.toByteArray();
+    private byte[] serializeItemStack(ItemStack item) {
+        return item.serializeAsBytes();
     }
 
     private ItemStack deserializeItemStack(byte[] bytes) throws Exception {
+        if (bytes == null || bytes.length == 0) return null;
+
+        // Current format (and inner payload of legacy eggs): Paper native gzipped NBT bytes
+        if (!isJavaSerialized(bytes)) {
+            return ItemStack.deserializeBytes(bytes);
+        }
+
+        // Legacy formats: BukkitObjectOutputStream wrapping either ItemStack (Wrapper) or byte[] (serializeAsBytes)
         ByteArrayInputStream byteIn = new ByteArrayInputStream(bytes);
         try (BukkitObjectInputStream in = new BukkitObjectInputStream(byteIn)) {
-            return (ItemStack) in.readObject();
+            return decodeDeserializedObject(in.readObject());
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private ItemStack decodeDeserializedObject(Object obj) throws Exception {
+        if (obj == null) return null;
+        if (obj instanceof ItemStack item) {
+            return item;
+        }
+        if (obj instanceof byte[] rawBytes) {
+            return deserializeItemStack(rawBytes);
+        }
+        if (obj instanceof Map<?, ?> map) {
+            return ItemStack.deserialize((Map<String, Object>) map);
+        }
+        throw new IllegalArgumentException("Unsupported serialized passenger egg payload: " + obj.getClass().getName());
     }
 
     public ItemStack createFilledSpawnEgg(LivingEntity entity) {
