@@ -41,7 +41,7 @@ public class ConfigManager {
         this.filledEggNameFormat = plugin.getConfig().getString("items.filled-egg.name-format", "<yellow>Mob Egg: <reset><name>");
         this.filledEggHeaderFormat = plugin.getConfig().getString("items.filled-egg.header-format", "<gray>Contains: <name>");
         this.filledEggStatFormat = plugin.getConfig().getString("items.filled-egg.stat-format", "<white>%label%: %value%");
-        this.filledEggDefaultColor = plugin.getConfig().getString("items.filled-egg.default-stat-color", "<#FFFF3A>");
+        this.filledEggDefaultColor = plugin.getConfig().getString("items.filled-egg.default-stat-color", "<#7db597>");
         this.safariNetSingleUseUses = Math.max(1, plugin.getConfig().getInt("safarinet-conversion.single-use-uses", 1));
         this.safariNetReusableUses = Math.max(1, plugin.getConfig().getInt("safarinet-conversion.reusable-uses", 20));
     }

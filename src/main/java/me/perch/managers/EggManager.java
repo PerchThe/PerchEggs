@@ -160,7 +160,7 @@ public class EggManager {
                     passengerName += " (Baby)";
                 }
                 Component passengerLine = plugin.getConfigManager()
-                        .parse("<white>Passenger: <#FFFF3A>" + passengerName)
+                        .parse("<white>Passenger: <#7db597>" + passengerName)
                         .decoration(TextDecoration.ITALIC, false);
                 lore.add(insertIdx++, passengerLine);
             }
@@ -542,7 +542,7 @@ public class EggManager {
 
                     finalLore.add(
                             plugin.getConfigManager()
-                                    .parse("  <#FFFF3A>" + tradeName)
+                                    .parse("  <#7db597>" + tradeName)
                                     .decoration(TextDecoration.ITALIC, false)
                     );
 
